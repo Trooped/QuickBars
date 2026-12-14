@@ -41,6 +41,8 @@ object EntityStateKeys {
  * synchronized with real-time attributes from the Home Assistant instance.
  */
 object EntityStateUtils {
+    fun isNumericEntity(entityId: String): Boolean =
+        entityId.startsWith("number.") || entityId.startsWith("input_number.")
 
     /**
      * Toggles a climate with memory of the last state (temp and mode).

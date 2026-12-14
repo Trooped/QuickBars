@@ -1790,7 +1790,7 @@ class QuickBarService : AccessibilityService(), HomeAssistantListener {
      */
     override fun onEntityStateUpdated(entityId: String, newState: String, attributes: JSONObject) {
         // Numeric controls reconcile edits against these events, so keep every reported value.
-        if (!isNumericEntity(entityId)) {
+        if (!EntityStateUtils.isNumericEntity(entityId)) {
             val currentTime = System.currentTimeMillis()
             val lastUpdate = lastEntityUpdateTime[entityId] ?: 0L
             if (currentTime - lastUpdate < 250) return
@@ -1812,13 +1812,10 @@ class QuickBarService : AccessibilityService(), HomeAssistantListener {
      */
     override fun onEntityStateChanged(entityId: String, newState: String) {
         // The numeric event was already delivered with its range attributes.
-        if (isNumericEntity(entityId)) return
+        if (EntityStateUtils.isNumericEntity(entityId)) return
         // Call the newer method with empty attributes
         onEntityStateUpdated(entityId, newState, JSONObject())
     }
-
-    private fun isNumericEntity(entityId: String): Boolean =
-        entityId.startsWith("number.") || entityId.startsWith("input_number.")
 
     /**
      * Called when the service is being destroyed.

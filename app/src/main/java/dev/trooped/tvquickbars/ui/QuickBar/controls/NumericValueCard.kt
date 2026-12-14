@@ -203,14 +203,13 @@ internal fun NumericValueCard(
             ) {
                 Icon(painterResource(EntityIconMapper.getDisplayIconForEntity(entity)), null, Modifier.size(24.dp))
                 Text(
-                    entity.customName.ifBlank { entity.friendlyName.ifBlank { entity.id } },
+                    text = entity.customName.ifBlank { entity.friendlyName.ifBlank { entity.id } },
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = valueText(localValue),
-                    minLines = 1,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

@@ -77,6 +77,7 @@ class HomeAssistantClient(
     private val client = OkHttpClient()
     private var webSocket: WebSocket? = null
     private val nextCommandId = AtomicInteger(2)
+    private val commandLock = Any()
     private val pendingServiceResults = ConcurrentHashMap<Int, CompletableDeferred<Boolean>>()
     private val _connectionState = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
 
@@ -213,14 +214,12 @@ class HomeAssistantClient(
     }
 
     fun fireEvent(eventType: String, data: JSONObject): Boolean {
-        if (_connectionState.value !is ConnectionState.Connected) return false
         val msg = JSONObject().apply {
-            put("id", nextCommandId.getAndIncrement())
             put("type", "fire_event")
             put("event_type", eventType)
             put("event_data", data)
         }
-        return webSocket?.send(msg.toString()) ?: false
+        return sendCommand(msg) != null
     }
 
     /**
@@ -434,7 +433,7 @@ class HomeAssistantClient(
             return
         }
 
-        sendServiceCall(nextCommandId.getAndIncrement(), domain, service, entityId, data)
+        sendServiceCall(domain, service, entityId, data)
     }
 
     /** Waits for Home Assistant to accept the service call. A state update arrives separately. */
@@ -449,30 +448,22 @@ class HomeAssistantClient(
             return true
         }
 
-        val commandId = nextCommandId.getAndIncrement()
         val result = CompletableDeferred<Boolean>()
-        pendingServiceResults[commandId] = result
+        val commandId = sendServiceCall(domain, service, entityId, data, result) ?: return false
         return try {
-            sendServiceCall(commandId, domain, service, entityId, data) &&
-                withTimeoutOrNull(5_000L) { result.await() } == true
+            withTimeoutOrNull(5_000L) { result.await() } == true
         } finally {
             pendingServiceResults.remove(commandId)
         }
     }
 
     private fun sendServiceCall(
-        commandId: Int,
         domain: String,
         service: String,
         entityId: String,
-        data: JSONObject?
-    ): Boolean {
-        // Do not send if not Connected yet — this was causing success=false when BG WS was still authing
-        if (_connectionState.value !is ConnectionState.Connected) {
-            Log.w(TAG, "callService($domain.$service $entityId) ignored: not Connected")
-            return false
-        }
-
+        data: JSONObject?,
+        result: CompletableDeferred<Boolean>? = null
+    ): Int? {
         val serviceData = JSONObject().apply {
             // Always include entity_id in service_data for maximum compatibility
             put("entity_id", entityId)
@@ -485,7 +476,6 @@ class HomeAssistantClient(
         }
 
         val serviceCallMessage = JSONObject().apply {
-            put("id", commandId)
             put("type", "call_service")
             put("domain", domain)
             put("service", service)
@@ -494,11 +484,26 @@ class HomeAssistantClient(
             put("service_data", serviceData)
         }
 
-        val sent = webSocket?.send(serviceCallMessage.toString()) ?: false
-        if (!sent) {
-            Log.w(TAG, "callService send returned false for id=$commandId")
+        return sendCommand(serviceCallMessage, result)
+            .also { if (it == null) Log.w(TAG, "Could not send $domain.$service for $entityId") }
+    }
+
+    private fun sendCommand(message: JSONObject, result: CompletableDeferred<Boolean>? = null): Int? {
+        // Home Assistant requires command IDs to arrive in increasing order.
+        synchronized(commandLock) {
+            if (_connectionState.value !is ConnectionState.Connected) return null
+            val socket = webSocket ?: return null
+            val id = nextCommandId.getAndIncrement()
+            val payload = message.put("id", id).toString()
+            if (result != null) pendingServiceResults[id] = result
+            var sent = false
+            try {
+                sent = socket.send(payload)
+                return if (sent) id else null
+            } finally {
+                if (!sent && result != null) pendingServiceResults.remove(id)
+            }
         }
-        return sent
     }
 
     /**
@@ -513,17 +518,8 @@ class HomeAssistantClient(
      *         creation, or if the send operation fails.
      */
     fun ping(): Boolean {
-        if (webSocket == null || _connectionState.value !is ConnectionState.Connected) {
-            return false
-        }
-
         try {
-            val pingId = nextCommandId.getAndIncrement()
-            val pingMessage = JSONObject().apply {
-                put("id", pingId)
-                put("type", "ping")
-            }
-            return webSocket?.send(pingMessage.toString()) ?: false
+            return sendCommand(JSONObject().put("type", "ping")) != null
         } catch (e: Exception) {
             Log.e(TAG, "Error sending ping", e)
             return false
@@ -568,10 +564,10 @@ class HomeAssistantClient(
             val message = JSONObject(text)
             when (message.getString("type")) {
                 "auth_ok" -> {
-                    _connectionState.value = ConnectionState.Connected
                     val getStatesMessage = JSONObject().apply { put("id", 1); put("type", "get_states") }
                     webSocket.send(getStatesMessage.toString())
                     subscribeToEvents(webSocket)
+                    _connectionState.value = ConnectionState.Connected
                 }
                 "auth_invalid" -> _connectionState.value = ConnectionState.Error(ConnectionState.Reason.AUTH_FAILED)
 

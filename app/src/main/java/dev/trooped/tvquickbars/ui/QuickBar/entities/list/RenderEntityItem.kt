@@ -186,7 +186,6 @@ fun RenderEntityItem(
             isHorizontal = isHorizontal,
             isEntityInitialized = isEntityInitialized
         )
-
         entity.id.startsWith("input_number.") -> InputNumberEntityCard(
             entity = entity,
             haClient = haClient,
