@@ -27,3 +27,5 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+# Native WebRTC calls Java methods by their original names through JNI.
+-keep class org.webrtc.** { *; }

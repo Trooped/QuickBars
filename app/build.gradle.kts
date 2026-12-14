@@ -126,7 +126,9 @@ dependencies {
     //implementation("io.coil-kt:coil-svg:2.7.0")
 
     implementation("androidx.media3:media3-exoplayer:1.8.0")
+    implementation("androidx.media3:media3-exoplayer-hls:1.8.0")
     implementation("androidx.media3:media3-exoplayer-rtsp:1.8.0")
     implementation("androidx.media3:media3-ui:1.8.0")
     implementation("androidx.media3:media3-ui-compose:1.8.0")
+    implementation("io.github.webrtc-sdk:android:150.7871.10")
 }

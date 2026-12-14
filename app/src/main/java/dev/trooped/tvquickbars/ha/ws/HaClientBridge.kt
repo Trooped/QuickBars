@@ -11,8 +11,6 @@ interface HaClientBridge {
 
     fun getContext(): Context?
     fun fireEvent(type: String, data: JSONObject): Boolean
-    fun send(obj: JSONObject): Boolean
-    fun nextId(): Int
     fun updateConnectionState(state: ConnectionState)
 
     fun getLatestStatesJson(): org.json.JSONArray?

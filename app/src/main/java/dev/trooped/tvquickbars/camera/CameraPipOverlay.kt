@@ -22,10 +22,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -44,23 +46,24 @@ import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.ui.compose.PlayerSurface
 import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
 import dev.trooped.tvquickbars.R
+import dev.trooped.tvquickbars.ha.HomeAssistantClient
 
 /**
  * Composable function to display a camera Picture-in-Picture (PiP) overlay.
  *
- * This function creates a rounded box that displays a camera stream (MJPEG)
+ * This function creates a rounded box that displays a camera stream
  * and optionally an overlay title at one of the corners.
  *
  * @param spec The [CameraPipSpec] defining the appearance and behavior of the PiP overlay.
  *             This includes the camera URL, authentication token, dimensions, title,
  *             and corner position for the title.
- * @param onClose A lambda function that will be invoked when the PiP overlay is closed.
- *                (Currently, there is no explicit close button in this implementation,
- *                but this parameter is provided for future enhancements or external close triggers).
+ * @param connectToHomeAssistant Provides the authenticated connection for camera entities.
+ * @param onClose Closes the overlay when the Home Assistant camera timer expires.
  */
 @Composable
 fun CameraPipOverlay(
     spec: CameraPipSpec,
+    connectToHomeAssistant: suspend (recovering: Boolean) -> HomeAssistantClient?,
     onClose: () -> Unit
 ) {
     Box(
@@ -71,14 +74,14 @@ fun CameraPipOverlay(
         Box(modifier = Modifier.fillMaxSize()) {
             val isRtsp = remember(spec.url) { spec.url.startsWith("rtsp://", ignoreCase = true) }
 
-            if (isRtsp) {
-                CameraRtspView(
+            when {
+                spec.isHomeAssistantCamera -> CameraEntityView(spec, connectToHomeAssistant, onClose)
+                isRtsp -> CameraRtspView(
                     url = spec.url,
                     modifier = Modifier.fillMaxSize(),
                     config = spec.rtspProfile
                 )
-            } else {
-                CameraMjpegView(
+                else -> CameraMjpegView(
                     url = spec.url,
                     authToken = spec.authToken,
                     modifier = Modifier.fillMaxSize()
@@ -391,12 +394,14 @@ class SoftwarePreferredCodecSelector : MediaCodecSelector {
  * @param authToken An optional authorization token to be included in the request header.
  * @param modifier A [Modifier] to be applied to the layout of the Composable.
  *                 Defaults to [Modifier.fillMaxSize].
+ * @param onStartupFinished Called when the first frame or a startup error is shown.
  */
 @Composable
 fun CameraMjpegView(
     url: String,
     authToken: String?,
-    modifier: Modifier = Modifier.fillMaxSize()
+    modifier: Modifier = Modifier.fillMaxSize(),
+    onStartupFinished: () -> Unit = {}
 ) {
     val tag = "CameraMjpegView"
     val okHttp = remember {
@@ -411,56 +416,67 @@ fun CameraMjpegView(
     var error by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(true) }
 
-    LaunchedEffect(url, authToken) {
+    val call = remember(url, authToken) {
+        url.toHttpUrlOrNull()?.let { streamUrl ->
+            val request = Request.Builder().url(streamUrl).apply {
+                if (!authToken.isNullOrBlank()) header("Authorization", "Bearer $authToken")
+            }.build()
+            okHttp.newCall(request)
+        }
+    }
+    DisposableEffect(call) {
+        onDispose { call?.cancel() }
+    }
+
+    LaunchedEffect(call) {
+        bitmap = null
         error = null
         isLoading = true
-
-        val req = Request.Builder()
-            .url(url)
-            .header("Authorization", "Bearer $authToken")
-            .build()
+        if (call == null) {
+            error = "Invalid camera stream URL"
+            isLoading = false
+            return@LaunchedEffect
+        }
 
         try {
             withContext(Dispatchers.IO) {
-                try {
-                    okHttp.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) {
-                            val errorMsg = "HTTP ${resp.code}: ${resp.message}"
-                            Log.e(tag, errorMsg)
-                            error = errorMsg
-                            isLoading = false
-                            return@withContext
-                        }
+                call.execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        error = "HTTP ${resp.code}: ${resp.message}"
+                        return@withContext
+                    }
 
-                        val stream = resp.body?.byteStream()
-                        if (stream == null) {
-                            error = "Empty body"
-                            isLoading = false
-                            return@withContext
-                        }
+                    val stream = resp.body?.byteStream()
+                    if (stream == null) {
+                        error = "Empty body"
+                        return@withContext
+                    }
 
-                        BufferedInputStream(stream, 64 * 1024).use { bis ->
-                            readMjpegLoop(bis) { frameBytes ->
-                                val bmp = BitmapFactory.decodeByteArray(frameBytes, 0, frameBytes.size)
-                                if (bmp != null) {
-                                    bitmap = bmp
-                                    if (isLoading) isLoading = false
-                                } else {
-                                    Log.e(tag, "Failed to decode bitmap from frame")
-                                }
+                    BufferedInputStream(stream, 64 * 1024).use { bis ->
+                        readMjpegLoop(bis) { frameBytes ->
+                            val bmp = BitmapFactory.decodeByteArray(frameBytes, 0, frameBytes.size)
+                            if (bmp != null) {
+                                bitmap = bmp
+                                isLoading = false
+                            } else {
+                                Log.e(tag, "Failed to decode bitmap from frame")
                             }
                         }
                     }
-                } catch (e: Exception) {
-                    Log.e(tag, "Error in MJPEG request", e)
-                    throw e  // rethrow to be caught by outer try-catch
                 }
             }
-        } catch (t: Throwable) {
-            Log.e(tag, "MJPEG failed", t)
-            error = t.message ?: "Unknown error"
+            if (bitmap == null && error == null) error = "No camera frames received"
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            if (!call.isCanceled()) error = "MJPEG playback failed"
+        } finally {
             isLoading = false
         }
+    }
+
+    if (bitmap != null || !isLoading) {
+        LaunchedEffect(call) { onStartupFinished() }
     }
 
     Box(modifier = modifier, contentAlignment = Alignment.Center) {

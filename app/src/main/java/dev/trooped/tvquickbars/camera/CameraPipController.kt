@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.dp
 import dev.trooped.tvquickbars.QuickBarsApp
 import dev.trooped.tvquickbars.R
+import dev.trooped.tvquickbars.ha.HomeAssistantClient
 import dev.trooped.tvquickbars.persistence.SavedEntitiesManager
 import dev.trooped.tvquickbars.persistence.SecurePrefsManager
 import dev.trooped.tvquickbars.data.EntityItem
@@ -45,7 +46,9 @@ class CameraPipController(
     private val context: Context,
     private val windowManager: WindowManager,
     private val runOnMain: (block: () -> Unit) -> Unit,
-    private val showToast: (String) -> Unit
+    private val showToast: (String) -> Unit,
+    private val connectToHomeAssistant: suspend (recovering: Boolean) -> HomeAssistantClient?,
+    private val onHomeAssistantCameraClosed: () -> Unit
 ) {
 
     // Compose lifecycle isolated to PiP surface
@@ -56,6 +59,10 @@ class CameraPipController(
     private var cameraPipOverlay: ComposeView? = null
     private var cameraHideHandler: Handler? = null
     private val cameraHideRunnable: Runnable = Runnable { hide() }
+    private var overlayGeneration = 0
+
+    val isHomeAssistantCameraShowing: Boolean
+        get() = (cameraPipOverlay?.tag as? CameraPipSpec)?.isHomeAssistantCamera == true
 
     private var showToastOnToggle: Boolean = true
 
@@ -87,22 +94,13 @@ class CameraPipController(
                 return@runOnMain
             }
 
-            // ── Resolve a saved camera entity (an MJPEG stream) ─────────────────────────
+            // Resolve a saved Home Assistant camera entity.
             val entity = resolveCameraEntity(
                 cameraEntityId = req.cameraEntity?.takeIf { it.isNotBlank() },
                 aliasOrName    = req.cameraAlias?.takeIf { it.isNotBlank() }
             ) ?: return@runOnMain
 
             val spec = buildCameraSpecWithOverrides(entity, req)
-
-            val playable = spec.url.startsWith("http://", ignoreCase = true)
-                    || spec.url.startsWith("https://", ignoreCase = true)
-                    || spec.url.startsWith("rtsp://", ignoreCase = true)
-
-            if (!playable) {
-                showToast("Stream not found")
-                return@runOnMain
-            }
 
             if (cameraPipOverlay == null && showToastOnToggle) {
                 showToast("${spec.title} → PIP")
@@ -233,6 +231,7 @@ class CameraPipController(
     @MainThread
     fun show(spec: CameraPipSpec): Unit = runOnMain {
         if (!Settings.canDrawOverlays(context)) return@runOnMain
+        overlayGeneration++
 
         if (!pipLifecycleCreated) {
             pipLifecycleOwner.create()
@@ -249,7 +248,8 @@ class CameraPipController(
                 hide() // toggle off
             } else {
                 hide()
-                existing.post { show(spec) }
+                val generation = overlayGeneration
+                existing.post { if (generation == overlayGeneration) show(spec) }
             }
             return@runOnMain
         }
@@ -275,12 +275,16 @@ class CameraPipController(
                             }
                             Box(Modifier.wrapContentSize(), contentAlignment = align) {
                                 Box(Modifier.padding(12.dp)) {
-                                    CameraPipOverlay(spec = spec, onClose = { hide() })
+                                    CameraPipOverlay(spec, connectToHomeAssistant) {
+                                        if (cameraPipOverlay === v) hide()
+                                    }
                                 }
                             }
                         }
                     }
-                    Choreographer.getInstance().postFrameCallback { pipLifecycleOwner.resume() }
+                    Choreographer.getInstance().postFrameCallback {
+                        if (cameraPipOverlay === v) pipLifecycleOwner.resume()
+                    }
                     v.removeOnAttachStateChangeListener(this)
                 }
                 override fun onViewDetachedFromWindow(v: View) {}
@@ -327,9 +331,9 @@ class CameraPipController(
             return@runOnMain
         }
 
-        // Optional auto-hide
+        // Home Assistant cameras start their viewing timer after playback starts.
         val timeout = spec.autoHideTimeout
-        if (timeout > 0) {
+        if (!spec.isHomeAssistantCamera && timeout > 0) {
             if (cameraHideHandler == null) cameraHideHandler = Handler(Looper.getMainLooper())
             cameraHideHandler?.postDelayed(cameraHideRunnable, timeout * 1000L)
         }
@@ -337,12 +341,16 @@ class CameraPipController(
 
     @MainThread
     fun hide(): Unit = runOnMain {
+        overlayGeneration++
         cameraHideHandler?.removeCallbacks(cameraHideRunnable)
         val view = cameraPipOverlay ?: return@runOnMain
+        val wasHomeAssistantCamera = isHomeAssistantCameraShowing
         cameraPipOverlay = null
 
         try { pipLifecycleOwner.pause() } catch (_: Throwable) {}
         try { view.setContent { } } catch (_: Throwable) {}
+        view.disposeComposition()
+        if (wasHomeAssistantCamera) onHomeAssistantCameraClosed()
 
         view.post {
             try {
@@ -406,19 +414,12 @@ class CameraPipController(
         entity: EntityItem,
         req: CameraRequest
     ): CameraPipSpec {
-        // 1) Resolve final URL + token (RTSP wins; no HTTP auth for RTSP)
-        val rtsp = req.rtspUrl?.takeIf { it.isNotBlank() }
-        val (finalUrl, finalToken) = if (rtsp != null) {
-            rtsp to null
-        } else {
-            var baseUrl = SecurePrefsManager.getHAUrl(context)
-            val authToken = SecurePrefsManager.getHAToken(context)
-            if (baseUrl != null && !baseUrl.startsWith("http://") && !baseUrl.startsWith("https://")) {
-                baseUrl = if (baseUrl.contains(":")) "http://$baseUrl" else "http://$baseUrl:8123"
-            }
-            "${baseUrl}/api/camera_proxy_stream/${entity.id}" to authToken
+        var baseUrl = SecurePrefsManager.getHAUrl(context)?.trim()?.trimEnd('/')
+        if (baseUrl != null && !baseUrl.startsWith("http://") && !baseUrl.startsWith("https://")) {
+            baseUrl = if (baseUrl.contains(":")) "http://$baseUrl" else "http://$baseUrl:8123"
         }
-
+        val mjpegUrl = baseUrl?.let { "$it/api/camera_proxy_stream/${entity.id}" }.orEmpty()
+        val authToken = SecurePrefsManager.getHAToken(context)
 
         // 2) Defaults from per-camera saved state
         val defaultCorner = (entity.lastKnownState["pip_corner"] as? String) ?: "TOP_LEFT"
@@ -444,8 +445,8 @@ class CameraPipController(
         }                               // final fallback
 
         return CameraPipSpec(
-            url             = finalUrl,
-            authToken       = finalToken,  // null for RTSP
+            url             = mjpegUrl,
+            authToken       = authToken,
             entityId        = entity.id,
             title           = safeTitle,
             widthDp         = wDp,
@@ -453,7 +454,8 @@ class CameraPipController(
             marginDp        = 20,
             showTitle       = showTitle,
             cornerPosition  = corner,
-            autoHideTimeout = autoHide
+            autoHideTimeout = autoHide,
+            isHomeAssistantCamera = true
         )
     }
 

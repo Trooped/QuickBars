@@ -467,7 +467,9 @@ class QuickBarService : AccessibilityService(), HomeAssistantListener {
             context = this,
             windowManager = windowManager,
             runOnMain = ::runOnMain,
-            showToast = ::showToast
+            showToast = ::showToast,
+            connectToHomeAssistant = ::connectHomeAssistantCamera,
+            onHomeAssistantCameraClosed = ::scheduleDisconnect
         )
 
         quickBarManager = QuickBarManager(this)
@@ -1200,6 +1202,26 @@ class QuickBarService : AccessibilityService(), HomeAssistantListener {
         return false
     }
 
+    private suspend fun connectHomeAssistantCamera(recovering: Boolean): HomeAssistantClient? {
+        disconnectJob?.cancel()
+        if (recovering && BackgroundHaConnectionManager.isRunning()) {
+            // The background manager replaces its client when it rotates or loses the socket.
+            // Allow time for its 30-second reconnect backoff and the next connection attempt.
+            val backgroundClient = withTimeoutOrNull(45_000) {
+                while (BackgroundHaConnectionManager.isRunning()) {
+                    val client = BackgroundHaConnectionManager.getClient()
+                    if (client?.isConnected() == true) return@withTimeoutOrNull client
+                    delay(250)
+                }
+                null
+            }
+            if (backgroundClient != null || BackgroundHaConnectionManager.isRunning()) {
+                return backgroundClient
+            }
+        }
+        return if (ensureClientIsConnected()) haClient else null
+    }
+
     /**
      * helper suspend function to connect the client if it's not already.
      * This encapsulates the connection logic in one place.
@@ -1252,13 +1274,14 @@ class QuickBarService : AccessibilityService(), HomeAssistantListener {
             return false
         }
 
-        haClient = HomeAssistantClient(url, token, this)
-        haClient?.connect()
+        val connectingClient = haClient?.takeIf { it.connectionState.value is ConnectionState.Connecting }
+        val client = connectingClient ?: HomeAssistantClient(url, token, this).also {
+            haClient = it
+            it.connect()
+        }
 
         val resultState = withTimeoutOrNull(5_000) {
-            haClient?.connectionState
-                ?.filterNot { it is ConnectionState.Connecting || it is ConnectionState.Disconnected }
-                ?.first()
+            client.connectionState.first { it !is ConnectionState.Connecting }
         }
 
         return when (resultState) {
@@ -1296,7 +1319,7 @@ class QuickBarService : AccessibilityService(), HomeAssistantListener {
             delay(disconnectDelayMs)
 
             // Disconnect and clear the client only if the overlay is not visible
-            if (overlayView == null) {
+            if (overlayView == null && !camera.isHomeAssistantCameraShowing) {
                 if (!BackgroundHaConnectionManager.isRunning()) {
                     haClient?.disconnect()
                     haClient = null
@@ -1372,8 +1395,14 @@ class QuickBarService : AccessibilityService(), HomeAssistantListener {
             val token = SecurePrefsManager.getHAToken(this)
 
             if (url != null && token != null) {
-                haClient?.disconnect()
-                haClient = HomeAssistantClient(url, token, this)
+                val cameraClient = haClient?.takeIf {
+                    camera.isHomeAssistantCameraShowing &&
+                        (it.isConnected() || it.connectionState.value is ConnectionState.Connecting)
+                }
+                if (cameraClient == null) {
+                    haClient?.disconnect()
+                    haClient = HomeAssistantClient(url, token, this)
+                }
 
                 connectionStateJob = serviceScope.launch(Dispatchers.Main.immediate) {
                     haClient?.connectionState?.collect { state ->
@@ -1642,7 +1671,7 @@ class QuickBarService : AccessibilityService(), HomeAssistantListener {
                     composeView = null
                     currentBarId = null
 
-                    if (!wasUsingBg) {
+                    if (!wasUsingBg && !camera.isHomeAssistantCameraShowing) {
                         try {
                             haClient?.disconnect()
                         } catch (_: Throwable) {
