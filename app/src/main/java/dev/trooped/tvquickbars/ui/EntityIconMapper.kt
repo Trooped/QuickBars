@@ -109,6 +109,8 @@ object EntityIconMapper {
             "cover" -> R.drawable.window_shutter_open
             "fan" -> R.drawable.fan
             "sensor" -> R.drawable.chart_line
+            "number" -> R.drawable.gauge
+            "input_number" -> R.drawable.knob
             "binary_sensor" -> R.drawable.dip_switch
             "lock" -> R.drawable.lock_outline
             "alarm_control_panel" -> R.drawable.shield_home
@@ -142,6 +144,8 @@ object EntityIconMapper {
             "cover" -> R.drawable.window_shutter_open
             "fan" -> R.drawable.fan
             "sensor" -> R.drawable.chart_line
+            "number" -> R.drawable.gauge
+            "input_number" -> R.drawable.knob
             "binary_sensor" -> R.drawable.dip_switch
             "lock" -> R.drawable.lock_outline
             "alarm_control_panel" -> R.drawable.shield_home
@@ -179,6 +183,8 @@ object EntityIconMapper {
             "cover" -> R.drawable.window_shutter_open
             "fan" -> R.drawable.fan
             "sensor" -> R.drawable.chart_line
+            "number" -> R.drawable.gauge
+            "input_number" -> R.drawable.knob
             "binary_sensor" -> R.drawable.dip_switch
             "lock" -> R.drawable.lock_outline
             "alarm_control_panel" -> R.drawable.shield_home
@@ -208,6 +214,8 @@ object EntityIconMapper {
             "cover" -> R.drawable.window_shutter
             "fan" -> R.drawable.fan_off
             "sensor" -> R.drawable.chart_line
+            "number" -> R.drawable.gauge
+            "input_number" -> R.drawable.knob
             "binary_sensor" -> R.drawable.dip_switch
             "lock" -> R.drawable.lock_open_outline
             "alarm_control_panel" -> R.drawable.shield_home
@@ -278,6 +286,8 @@ object EntityIconMapper {
             "cover" -> "window_shutter_open"
             "fan" -> "fan"
             "sensor" -> "chart_line"
+            "number" -> "gauge"
+            "input_number" -> "knob"
             "binary_sensor" -> "dip_switch"
             "lock" -> "lock_outline"
             "alarm_control_panel" -> "shield_home"
@@ -306,6 +316,8 @@ object EntityIconMapper {
             "cover" -> "window_shutter"
             "fan" -> "fan_off"
             "sensor" -> "chart_line"
+            "number" -> "gauge"
+            "input_number" -> "knob"
             "binary_sensor" -> "dip_switch"
             "lock" -> "lock_outline"
             "alarm_control_panel" -> "shield_home"

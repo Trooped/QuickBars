@@ -18,10 +18,12 @@ import dev.trooped.tvquickbars.ui.QuickBar.entities.cards.alarm_control_panel.Al
 import dev.trooped.tvquickbars.ui.QuickBar.entities.cards.climate.ClimateEntityCard
 import dev.trooped.tvquickbars.ui.QuickBar.entities.cards.cover.CoverEntityCard
 import dev.trooped.tvquickbars.ui.QuickBar.entities.cards.fan.FanEntityCard
+import dev.trooped.tvquickbars.ui.QuickBar.entities.cards.input_number.InputNumberEntityCard
 import dev.trooped.tvquickbars.ui.QuickBar.entities.cards.light.LightEntityCard
 import dev.trooped.tvquickbars.ui.QuickBar.entities.cards.lock.LockEntityCard
 import dev.trooped.tvquickbars.ui.QuickBar.entities.cards.media_player.MediaPlayerEntityCard
 import dev.trooped.tvquickbars.ui.QuickBar.entities.cards.normal.EntityCard
+import dev.trooped.tvquickbars.ui.QuickBar.entities.cards.number.NumberEntityCard
 import kotlinx.coroutines.delay
 
 /**
@@ -174,6 +176,23 @@ fun RenderEntityItem(
             modifier,
             isHorizontal,
             isEntityInitialized
+        )
+
+        entity.id.startsWith("number.") -> NumberEntityCard(
+            entity = entity,
+            haClient = haClient,
+            savedEntitiesManager = savedEntitiesManager,
+            modifier = modifier,
+            isHorizontal = isHorizontal,
+            isEntityInitialized = isEntityInitialized
+        )
+        entity.id.startsWith("input_number.") -> InputNumberEntityCard(
+            entity = entity,
+            haClient = haClient,
+            savedEntitiesManager = savedEntitiesManager,
+            modifier = modifier,
+            isHorizontal = isHorizontal,
+            isEntityInitialized = isEntityInitialized
         )
 
         else -> EntityCard(

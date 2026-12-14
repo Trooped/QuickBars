@@ -194,4 +194,11 @@
     <string name="common_close">Close</string>
 
 
+    <string name="entity_category_number">Number</string>
+    <string name="entity_category_input_number">Input Number</string>
+    <string name="numeric_value_unavailable">Unavailable</string>
+    <string name="numeric_value_decrease">Decrease value</string>
+    <string name="numeric_value_increase">Increase value</string>
+    <string name="numeric_value_close">Close value controls</string>
+    <string name="numeric_value_update_failed">Could not update the value in Home Assistant</string>
 </resources>

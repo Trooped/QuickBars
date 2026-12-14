@@ -1078,6 +1078,7 @@ private fun getDefaultActionDescription(entity: EntityItem, pressType: PressType
             when {
                 domain == "light" && isSimpleLight -> "Default: Toggle"
                 domain == "camera" -> "Default: Toggle Camera PIP"
+                domain == "number" || domain == "input_number" -> "Default: Expand Card"
                 domain in listOf("climate", "fan", "cover", "lock", "alarm_control_panel", "light", "media_player") ->
                     "Default: Expand Card"
                 domain in listOf("switch", "input_boolean") -> "Default: Toggle"
@@ -1111,6 +1112,7 @@ private fun getDefaultActionDescription(entity: EntityItem, pressType: PressType
             when {
                 domain == "camera" -> "Camera PIP/No Action"
                 domain == "automation" -> "Trigger/Toggle"
+                domain == "number" || domain == "input_number" -> "Expand Card/No Action"
                 // Summary for simple lights
                 domain == "light" && isSimpleLight -> "Toggle/No Action"
 
@@ -1281,7 +1283,7 @@ fun ActionConfigDialog(
         val d = entity.id.substringBefore('.')
         if (d == "light" && isSimpleLight(entity)) false
         else {
-            d in listOf("climate", "fan", "cover", "lock", "alarm_control_panel", "light", "media_player")
+            d in listOf("climate", "fan", "cover", "lock", "alarm_control_panel", "light", "media_player", "number", "input_number")
         }
     }
 
@@ -1577,7 +1579,7 @@ private fun defaultActionFor(entity: EntityItem, pressType: PressType): DefaultA
             domain == "camera" -> DefaultAction.CAMERA_PIP
             domain == "automation" -> DefaultAction.TRIGGER
             domain == "light" && isSimpleLight -> DefaultAction.TOGGLE
-            domain in listOf("climate", "fan", "cover", "lock", "alarm_control_panel", "light", "media_player") -> DefaultAction.EXPAND
+            domain in listOf("climate", "fan", "cover", "lock", "alarm_control_panel", "light", "media_player", "number", "input_number") -> DefaultAction.EXPAND
             domain in listOf("switch", "input_boolean") -> DefaultAction.TOGGLE
             domain in listOf("button", "input_button") -> DefaultAction.PRESS
             domain in listOf("script", "scene") -> DefaultAction.TURN_ON

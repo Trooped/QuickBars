@@ -231,8 +231,8 @@ object BackgroundHaConnectionManager : HomeAssistantListener {
         // Get current entity from the store
         val cur = HAStateStore.entitiesById.value[entityId]
         if (cur != null) {
-            // Only apply throttling to non-saved entities
-            if (!cur.isSaved) {
+            // Numeric edits need every update, including changes to their range attributes.
+            if (!cur.isSaved && !EntityStateUtils.isNumericEntity(entityId)) {
                 // Skip rapid updates for non-saved entities
                 val now = System.currentTimeMillis()
                 val lastUpdate = updateThrottleMap[entityId] ?: 0L
@@ -274,6 +274,7 @@ object BackgroundHaConnectionManager : HomeAssistantListener {
     }
 
     override fun onEntityStateChanged(entityId: String, newState: String) {
+        if (EntityStateUtils.isNumericEntity(entityId)) return
         val cur = HAStateStore.entitiesById.value[entityId]
         if (cur != null) {
             HAStateStore.updateEntity(entityId, cur.copy(state = newState))
