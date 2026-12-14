@@ -1,7 +1,6 @@
 package dev.trooped.tvquickbars.ui.QuickBar.controls
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
@@ -20,7 +19,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -63,7 +61,6 @@ import dev.trooped.tvquickbars.persistence.SavedEntitiesManager
 import dev.trooped.tvquickbars.ui.AnimatedIconButton
 import dev.trooped.tvquickbars.ui.EntityIconMapper
 import dev.trooped.tvquickbars.ui.QuickBar.entities.cards.light.rememberDebouncedAction
-import dev.trooped.tvquickbars.ui.ValuePill
 import dev.trooped.tvquickbars.utils.EntityActionExecutor
 import kotlinx.coroutines.delay
 import java.math.BigDecimal
@@ -168,9 +165,8 @@ internal fun NumericValueCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                // Reserve the collapsed value's line height while the value is shown in the controls.
                 Text(
-                    text = if (expanded) "" else valueText(currentValue),
+                    text = valueText(localValue),
                     minLines = 1,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -195,15 +191,6 @@ internal fun NumericValueCard(
                     size = buttonSize,
                     enabled = expanded && canEdit && decrease != null
                 )
-                ValuePill(
-                    text = valueText(localValue),
-                    contentColor = contentColor,
-                    backgroundColor = backgroundColor,
-                    minWidth = 44.dp,
-                    height = buttonSize,
-                    modifier = if (isHorizontal) Modifier.widthIn(max = 100.dp) else Modifier.weight(1f, fill = false),
-                    fitSingleLine = true
-                )
                 AnimatedIconButton(
                     icon = Icons.Default.Add,
                     contentDescription = stringResource(R.string.numeric_value_increase),
@@ -213,28 +200,22 @@ internal fun NumericValueCard(
                     size = buttonSize,
                     enabled = expanded && canEdit && increase != null
                 )
+                CloseButton(
+                    onClose = {
+                        expanded = false
+                        restoreFocus = true
+                    },
+                    contentColor = contentColor,
+                    backgroundColor = backgroundColor,
+                    focusRequester = closeFocus,
+                    size = buttonSize
+                )
             }
-        }
-        val close: @Composable () -> Unit = {
-            CloseButton(
-                onClose = {
-                    expanded = false
-                    restoreFocus = true
-                },
-                contentColor = contentColor,
-                backgroundColor = backgroundColor,
-                focusRequester = closeFocus,
-                size = 36.dp
-            )
         }
 
         if (isHorizontal) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                summary(
-                    Modifier.heightIn(min = 88.dp)
-                        .animateContentSize(tween(ExpandDurationMillis))
-                        .then(if (expanded) Modifier.widthIn(min = 56.dp, max = 120.dp) else Modifier.width(120.dp))
-                )
+                summary(Modifier.width(120.dp).heightIn(min = 88.dp))
                 AnimatedVisibility(
                     visible = expanded,
                     enter = expandHorizontally(tween(ExpandDurationMillis), expandFrom = Alignment.Start),
@@ -247,7 +228,6 @@ internal fun NumericValueCard(
                     ) {
                         VerticalDivider(Modifier.height(52.dp), color = contentColor.copy(alpha = 0.2f))
                         controls()
-                        close()
                     }
                 }
             }
@@ -266,7 +246,6 @@ internal fun NumericValueCard(
                     ) {
                         HorizontalDivider(color = contentColor.copy(alpha = 0.2f))
                         controls()
-                        close()
                     }
                 }
             }

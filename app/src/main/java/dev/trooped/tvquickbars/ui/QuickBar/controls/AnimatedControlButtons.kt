@@ -13,16 +13,12 @@ import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -43,7 +39,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -294,8 +289,7 @@ fun ValuePill(
     backgroundColor: Color,
     minWidth: Dp = 60.dp,
     height: Dp = 40.dp,
-    modifier: Modifier = Modifier,
-    fitSingleLine: Boolean = false
+    modifier: Modifier = Modifier
 ) {
     Box(
         modifier = modifier
@@ -312,23 +306,11 @@ fun ValuePill(
             .focusable(false),
         contentAlignment = Alignment.Center
     ) {
-        if (fitSingleLine) {
-            BasicText(
-                text = text,
-                modifier = Modifier.padding(horizontal = 4.dp),
-                style = LocalTextStyle.current.copy(color = contentColor, fontWeight = FontWeight.Bold),
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-                autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 16.sp)
-            )
-        } else {
-            Text(
-                text = text,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = contentColor
-            )
-        }
+        Text(
+            text = text,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            color = contentColor
+        )
     }
 }
