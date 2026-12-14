@@ -81,7 +81,7 @@ object EntityActionExecutor {
                     val action = entity.lastKnownState["automation_action"] as? String ?: "trigger"
                     if (action == "trigger") DefaultAct.TRIGGER else DefaultAct.TOGGLE
                 }
-                domain in listOf("climate","fan","cover","lock","alarm_control_panel","light") -> DefaultAct.EXPAND
+                domain in listOf("climate","fan","cover","lock","alarm_control_panel","light","number","input_number") -> DefaultAct.EXPAND
                 domain in listOf("switch","input_boolean", "media_player") -> DefaultAct.TOGGLE
                 domain in listOf("button","input_button") -> DefaultAct.PRESS
                 domain in listOf("script","scene") -> DefaultAct.TURN_ON

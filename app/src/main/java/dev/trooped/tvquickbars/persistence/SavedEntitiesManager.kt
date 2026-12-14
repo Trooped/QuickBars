@@ -678,7 +678,7 @@ class SavedEntitiesManager(val context: Context) {
                 domain == "automation" -> EntityAction.Default
 
                 // Normal behavior for other entities
-                domain in listOf("climate", "fan", "cover", "lock", "alarm_control_panel", "light", "media_player") ->
+                domain in listOf("climate", "fan", "cover", "lock", "alarm_control_panel", "light", "media_player", "number", "input_number") ->
                     EntityAction.BuiltIn(EntityAction.Special.EXPAND)
 
                 domain in listOf("switch", "input_boolean") ->

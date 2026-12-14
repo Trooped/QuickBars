@@ -46,6 +46,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -237,7 +238,8 @@ class EntityImporterViewModel(
             val savedEntityIds = savedEntities.map { it.id }.toSet()
             val allowedCategoryNames =
                 setOf("light", "switch", "button", "fan", "input_boolean","input_button", "script", "scene", "climate",
-                    "cover", "sensor", "binary_sensor", "lock", "alarm_control_panel", "camera", "automation", "media_player")
+                    "cover", "sensor", "binary_sensor", "lock", "alarm_control_panel", "camera", "automation", "media_player",
+                    "number", "input_number")
 
             allCategories = categories
                 .filter { allowedCategoryNames.contains(it.name.lowercase()) }
@@ -1184,6 +1186,8 @@ fun EnhancedCategoryRow(
                 "camera" -> R.drawable.cctv
                 "automation" -> R.drawable.robot_happy
                 "media_player" -> R.drawable.play_circle
+                "number" -> R.drawable.gauge
+                "input_number" -> R.drawable.knob
                 else -> R.drawable.ic_default
             }
 
@@ -1198,8 +1202,13 @@ fun EnhancedCategoryRow(
 
             // Selected count in category name
             val selectedCount = category.entities.count { it.isSelected }
+            val categoryLabel = when (category.name.lowercase()) {
+                "number" -> stringResource(R.string.entity_category_number)
+                "input_number" -> stringResource(R.string.entity_category_input_number)
+                else -> category.name.replaceFirstChar { it.uppercase() }
+            }
             val categoryText = buildAnnotatedString {
-                append(category.name.replaceFirstChar { it.uppercase() })
+                append(categoryLabel)
 
                 // Show selected count
                 if (selectedCount > 0) {

@@ -3,14 +3,18 @@ package dev.trooped.tvquickbars.ui.QuickBar.controls
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.trooped.tvquickbars.R
 import dev.trooped.tvquickbars.ui.AnimatedIconButton
 
 @Composable
-private fun CloseButton(
+internal fun CloseButton(
     onClose: () -> Unit,
     contentColor: Color,
     backgroundColor: Color,
@@ -19,11 +23,11 @@ private fun CloseButton(
 ) {
     AnimatedIconButton(
         icon = Icons.Default.Close,
-        contentDescription = "Close",
+        contentDescription = stringResource(R.string.numeric_value_close),
         onClick = onClose,
         contentColor = contentColor,
         backgroundColor = backgroundColor,
-        size = size,
-        focusRequester = focusRequester
+        modifier = Modifier.focusRequester(focusRequester),
+        size = size
     )
 }
