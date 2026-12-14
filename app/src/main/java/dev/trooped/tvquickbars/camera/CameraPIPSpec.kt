@@ -20,6 +20,7 @@ import android.os.Parcelable
  *                          "BOTTOM_LEFT", "BOTTOM_RIGHT".
  * @property autoHideTimeout The duration in seconds after which the PIP window should automatically
  *                           hide if there's no interaction. Defaults to 30 seconds.
+ * @property isHomeAssistantCamera Resolve playback from the entity's capabilities; [url] is the MJPEG fallback.
  */
 data class CameraPipSpec(
     val url: String,
@@ -32,7 +33,8 @@ data class CameraPipSpec(
     val showTitle: Boolean,
     val cornerPosition: String = "TOP_LEFT",
     val autoHideTimeout: Int = 30,
-    val rtspProfile: RtspProfile = RtspProfile()
+    val rtspProfile: RtspProfile = RtspProfile(),
+    val isHomeAssistantCamera: Boolean = false
 ) : Parcelable {
     constructor(parcel: Parcel) : this(
         parcel.readString() ?: "",
@@ -45,7 +47,14 @@ data class CameraPipSpec(
         parcel.readInt() == 1,
         parcel.readString() ?: "TOP_LEFT",
         parcel.readInt(),
-        parcel.readParcelable(RtspProfile::class.java.classLoader) ?: RtspProfile()    )
+        RtspProfile(
+            transport = TransportProtocol.entries[parcel.readInt()],
+            latency = StreamLatency.entries[parcel.readInt()],
+            useSoftwareDecoder = parcel.readInt() == 1,
+            muteAudio = parcel.readInt() == 1
+        ),
+        parcel.readInt() == 1
+    )
 
     override fun writeToParcel(parcel: Parcel, flags: Int) {
         parcel.writeString(url)
@@ -58,7 +67,12 @@ data class CameraPipSpec(
         parcel.writeInt(if (showTitle) 1 else 0)
         parcel.writeString(cornerPosition)
         parcel.writeInt(autoHideTimeout)
-        parcel.readParcelable(RtspProfile::class.java.classLoader) ?: RtspProfile()    }
+        parcel.writeInt(rtspProfile.transport.ordinal)
+        parcel.writeInt(rtspProfile.latency.ordinal)
+        parcel.writeInt(if (rtspProfile.useSoftwareDecoder) 1 else 0)
+        parcel.writeInt(if (rtspProfile.muteAudio) 1 else 0)
+        parcel.writeInt(if (isHomeAssistantCamera) 1 else 0)
+    }
 
     override fun describeContents(): Int {
         return 0

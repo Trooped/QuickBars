@@ -16,12 +16,17 @@ import dev.trooped.tvquickbars.ha.ws.handlers.QuickBarsOpenHandler
 import dev.trooped.tvquickbars.ha.ws.handlers.StateChangedHandler
 import dev.trooped.tvquickbars.persistence.SavedEntitiesManager
 import dev.trooped.tvquickbars.utils.DemoModeManager
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.filterNot
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -72,8 +77,10 @@ class HomeAssistantClient(
     private val appContext: Context? = null
 )  {
     private val client = OkHttpClient()
-    private var webSocket: WebSocket? = null
+    @Volatile private var webSocket: WebSocket? = null
+    private val commandsLock = Any()
     private var nextCommandId = 2
+    private val pendingCommands = mutableMapOf<Int, PendingCommand>()
     private val _connectionState = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
 
     val  connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
@@ -105,11 +112,6 @@ class HomeAssistantClient(
         override fun fireEvent(type: String, data: JSONObject) =
             this@HomeAssistantClient.fireEvent(type, data)
 
-        override fun send(obj: JSONObject): Boolean =
-            webSocket?.send(obj.toString()) ?: false
-
-        override fun nextId(): Int = nextCommandId++
-
         override fun updateConnectionState(state: ConnectionState) { _connectionState.value = state }
 
         override fun getLatestStatesJson(): org.json.JSONArray? =
@@ -120,6 +122,81 @@ class HomeAssistantClient(
 
     private val EVENT_REQ = "quickbars_config_request"
     private val EVENT_RES = "quickbars_config_response"
+
+    private class PendingCommand(
+        val onResult: (JSONObject) -> Unit,
+        val onEvent: ((JSONObject) -> Unit)? = null,
+        val onDisconnect: () -> Unit
+    )
+
+    private fun enqueueCommand(
+        message: JSONObject,
+        pending: PendingCommand? = null,
+        duringAuthentication: Boolean = false
+    ): Int? =
+        synchronized(commandsLock) {
+            val socket = webSocket ?: return@synchronized null
+            if (!duringAuthentication && !isConnected()) return@synchronized null
+            val id = nextCommandId++
+            message.put("id", id)
+            if (pending != null) pendingCommands[id] = pending
+            if (socket.send(message.toString())) return@synchronized id
+            pendingCommands.remove(id)
+            null
+        }
+
+    private fun removePendingCommand(id: Int): PendingCommand? =
+        synchronized(commandsLock) { pendingCommands.remove(id) }
+
+    private fun takePendingCommands(): List<PendingCommand> =
+        pendingCommands.values.toList().also { pendingCommands.clear() }
+
+    internal suspend fun requestCameraCommand(message: JSONObject): JSONObject {
+        check(isConnected()) { "Home Assistant is disconnected" }
+        val response = CompletableDeferred<JSONObject>()
+        val id = checkNotNull(enqueueCommand(message, PendingCommand(
+            onResult = { response.complete(it) },
+            onDisconnect = { response.completeExceptionally(IllegalStateException("Home Assistant disconnected")) }
+        ))) { "Could not send camera command" }
+        try {
+            val reply = checkNotNull(withTimeoutOrNull(5_000) { response.await() }) {
+                "Home Assistant camera command timed out"
+            }
+            check(reply.optBoolean("success")) { "Home Assistant rejected the camera command" }
+            return reply.optJSONObject("result") ?: JSONObject()
+        } finally {
+            removePendingCommand(id)
+        }
+    }
+
+    internal fun subscribeToCameraOffer(entityId: String, offer: String): Flow<JSONObject> = callbackFlow {
+        check(isConnected()) { "Home Assistant is disconnected" }
+        val message = JSONObject().put("type", "camera/webrtc/offer")
+            .put("entity_id", entityId).put("offer", offer)
+        val id = checkNotNull(enqueueCommand(message, PendingCommand(
+            onResult = { if (!it.optBoolean("success")) close(IllegalStateException("WebRTC offer rejected")) },
+            onEvent = {
+                if (trySend(it).isFailure) close(IllegalStateException("WebRTC signaling queue closed or full"))
+            },
+            onDisconnect = { close(IllegalStateException("Home Assistant disconnected")) }
+        ))) { "Could not send WebRTC offer" }
+        awaitClose {
+            synchronized(commandsLock) {
+                if (pendingCommands.remove(id) != null) {
+                    enqueueCommand(JSONObject().put("type", "unsubscribe_events").put("subscription", id))
+                }
+            }
+        }
+    }
+
+    internal fun resolveCameraStreamUrl(path: String): HttpUrl {
+        val base = checkNotNull(webSocket).request().url
+        val stream = checkNotNull(base.resolve(path))
+        require(stream.scheme == base.scheme && stream.host == base.host && stream.port == base.port) {
+            "Invalid Home Assistant stream origin"
+        }
+        return stream
+    }
 
     /**
      * Check if the client is currently connected to Home Assistant.
@@ -173,14 +250,22 @@ class HomeAssistantClient(
         }
 
         val listener = HomeAssistantWebSocketListener()
-        webSocket = client.newWebSocket(request, listener)
+        synchronized(commandsLock) {
+            webSocket = client.newWebSocket(request, listener)
+        }
     }
 
     /**
      * Disconnect from the Home Assistant server.
      */
     fun disconnect() {
-        webSocket?.close(1000, "Client Disconnecting")
+        val pending = synchronized(commandsLock) {
+            webSocket?.close(1000, "Client Disconnecting")
+            webSocket = null
+            _connectionState.value = ConnectionState.Disconnected
+            takePendingCommands()
+        }
+        pending.forEach { it.onDisconnect() }
         client.dispatcher.executorService.shutdown()
     }
 
@@ -211,12 +296,11 @@ class HomeAssistantClient(
     fun fireEvent(eventType: String, data: JSONObject): Boolean {
         if (_connectionState.value !is ConnectionState.Connected) return false
         val msg = JSONObject().apply {
-            put("id", nextCommandId++)
             put("type", "fire_event")
             put("event_type", eventType)
             put("event_data", data)
         }
-        return webSocket?.send(msg.toString()) ?: false
+        return enqueueCommand(msg) != null
     }
 
     /**
@@ -436,8 +520,6 @@ class HomeAssistantClient(
             return
         }
 
-        val commandId = nextCommandId++
-
         val serviceData = JSONObject().apply {
             // Always include entity_id in service_data for maximum compatibility
             put("entity_id", entityId)
@@ -450,7 +532,6 @@ class HomeAssistantClient(
         }
 
         val serviceCallMessage = JSONObject().apply {
-            put("id", commandId)
             put("type", "call_service")
             put("domain", domain)
             put("service", service)
@@ -459,9 +540,8 @@ class HomeAssistantClient(
             put("service_data", serviceData)
         }
 
-        val sent = webSocket?.send(serviceCallMessage.toString()) ?: false
-        if (!sent) {
-            Log.w(TAG, "callService send returned false for id=$commandId")
+        if (enqueueCommand(serviceCallMessage) == null) {
+            Log.w(TAG, "callService send returned false")
         }
     }
 
@@ -482,12 +562,7 @@ class HomeAssistantClient(
         }
 
         try {
-            val pingId = nextCommandId++
-            val pingMessage = JSONObject().apply {
-                put("id", pingId)
-                put("type", "ping")
-            }
-            return webSocket?.send(pingMessage.toString()) ?: false
+            return enqueueCommand(JSONObject().put("type", "ping")) != null
         } catch (e: Exception) {
             Log.e(TAG, "Error sending ping", e)
             return false
@@ -529,19 +604,32 @@ class HomeAssistantClient(
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
+            synchronized(commandsLock) {
+                if (webSocket !== this@HomeAssistantClient.webSocket) return
+            }
             val message = JSONObject(text)
             when (message.getString("type")) {
-                "auth_ok" -> {
-                    _connectionState.value = ConnectionState.Connected
+                "auth_ok" -> synchronized(commandsLock) {
+                    if (webSocket !== this@HomeAssistantClient.webSocket) return
                     val getStatesMessage = JSONObject().apply { put("id", 1); put("type", "get_states") }
                     webSocket.send(getStatesMessage.toString())
-                    subscribeToEvents(webSocket)
+                    subscribeToEvents()
+                    _connectionState.value = ConnectionState.Connected
                 }
                 "auth_invalid" -> _connectionState.value = ConnectionState.Error(ConnectionState.Reason.AUTH_FAILED)
 
                 "result" -> {
                     val id = message.getInt("id")
                     val success = message.getBoolean("success")
+                    val pending = synchronized(commandsLock) {
+                        pendingCommands[id]?.also {
+                            if (it.onEvent == null || !success) pendingCommands.remove(id)
+                        }
+                    }
+                    if (pending != null) {
+                        pending.onResult(message)
+                        return
+                    }
                     if (!success) {
                         val err = message.optJSONObject("error")
                         Log.w(TAG, "msg result id=$id success=false error=${err?.toString()}")
@@ -549,19 +637,19 @@ class HomeAssistantClient(
                         Log.v(TAG, "msg result id=$id success=true")
                     }
                     val res = message.opt("result")
-                    if (success && res is JSONArray) {
-                        val looksLikeStates = (res.length() == 0) ||
-                                (res.optJSONObject(0)?.has("entity_id") == true)
-                        if (looksLikeStates) {
-                            Log.i(TAG, "Processing get_states result id=$id size=${res.length()}")
-                            processEntityData(res)
-                            latestStatesStr = res.toString()
-                        }
+                    if (id == 1 && success && res is JSONArray) {
+                        Log.i(TAG, "Processing get_states result id=$id size=${res.length()}")
+                        processEntityData(res)
+                        latestStatesStr = res.toString()
                     }
                 }
 
-                // ↓↓↓ NEW: fully routed event handling ↓↓↓
-                "event" -> messageRouter.handleIncoming(message, bridge)
+                "event" -> {
+                    val receiver = synchronized(commandsLock) { pendingCommands[message.optInt("id")]?.onEvent }
+                    val event = message.optJSONObject("event")
+                    if (receiver != null && event != null) receiver(event)
+                    else messageRouter.handleIncoming(message, bridge)
+                }
             }
         }
 
@@ -573,9 +661,8 @@ class HomeAssistantClient(
          */
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
             Log.w(TAG, "websocket onClosed code=$code reason=$reason")
-            if (_connectionState.value !is ConnectionState.Error) {
-                _connectionState.value = ConnectionState.Disconnected
-            }
+            webSocket.close(1000, null)
+            handleSocketEnd(webSocket, null)
         }
 
         /**
@@ -586,19 +673,27 @@ class HomeAssistantClient(
          */
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             Log.e(TAG, "websocket onFailure", t)
-            if (response?.code == 401) {
-                _connectionState.value = ConnectionState.Error(ConnectionState.Reason.AUTH_FAILED)
-                return
-            }
-
-            val reason = when (t) {
-                is java.net.UnknownHostException -> ConnectionState.Reason.CANNOT_RESOLVE_HOST
-                is javax.net.ssl.SSLHandshakeException -> ConnectionState.Reason.SSL_HANDSHAKE
-                is java.net.SocketTimeoutException -> ConnectionState.Reason.TIMEOUT
+            val reason = when {
+                response?.code == 401 -> ConnectionState.Reason.AUTH_FAILED
+                t is java.net.UnknownHostException -> ConnectionState.Reason.CANNOT_RESOLVE_HOST
+                t is javax.net.ssl.SSLHandshakeException -> ConnectionState.Reason.SSL_HANDSHAKE
+                t is java.net.SocketTimeoutException -> ConnectionState.Reason.TIMEOUT
                 else -> ConnectionState.Reason.NETWORK_IO
             }
-            _connectionState.value = ConnectionState.Error(reason)
+            handleSocketEnd(webSocket, ConnectionState.Error(reason))
         }
+    }
+
+    private fun handleSocketEnd(socket: WebSocket, error: ConnectionState.Error?) {
+        val pending = synchronized(commandsLock) {
+            if (socket !== webSocket) return
+            webSocket = null
+            if (error != null || _connectionState.value !is ConnectionState.Error) {
+                _connectionState.value = error ?: ConnectionState.Disconnected
+            }
+            takePendingCommands()
+        }
+        pending.forEach { it.onDisconnect() }
     }
 
     /**
@@ -624,37 +719,14 @@ class HomeAssistantClient(
 
     /**
      * Subscribe to state change events from Home Assistant.
-     * @param webSocket The WebSocket connection to Home Assistant.
      */
-    private fun subscribeToEvents(webSocket: WebSocket) {
-        val eventSubscriptionMessage = JSONObject().apply {
-            put("id", nextCommandId++)
-            put("type", "subscribe_events")
-            put("event_type", "state_changed")
+    private fun subscribeToEvents() {
+        for (event in listOf("state_changed", "quickbars.open", EVENT_REQ, "quickbars.notify")) {
+            enqueueCommand(
+                JSONObject().put("type", "subscribe_events").put("event_type", event),
+                duringAuthentication = true
+            )
         }
-        webSocket.send(eventSubscriptionMessage.toString())
-
-        // Subscribe to both naming conventions to be safe
-        val quickbarEventSubscriptionMessage = JSONObject().apply {
-            put("id", nextCommandId++)
-            put("type", "subscribe_events")
-            put("event_type", "quickbars.open") // Original format
-        }
-        webSocket.send(quickbarEventSubscriptionMessage.toString())
-
-        val cfgReq = JSONObject().apply {
-            put("id", nextCommandId++)
-            put("type", "subscribe_events")
-            put("event_type", EVENT_REQ)
-        }
-        webSocket.send(cfgReq.toString())
-
-        val quickbarsNotifySub = JSONObject().apply {
-            put("id", nextCommandId++)
-            put("type", "subscribe_events")
-            put("event_type", "quickbars.notify")
-        }
-        webSocket.send(quickbarsNotifySub.toString())
     }
 
     /**
