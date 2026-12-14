@@ -14,9 +14,9 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -256,8 +256,11 @@ internal fun NumericValueCard(
         }
 
         if (isHorizontal) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                summary(Modifier.width(120.dp).heightIn(min = 88.dp))
+            Row(
+                modifier = Modifier.height(160.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                summary(Modifier.width(120.dp).fillMaxHeight())
                 AnimatedVisibility(
                     visible = expanded,
                     enter = expandHorizontally(tween(ExpandDurationMillis), expandFrom = Alignment.Start),
