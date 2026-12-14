@@ -32,6 +32,7 @@ import dev.trooped.tvquickbars.ha.HomeAssistantClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -56,39 +57,64 @@ private sealed class CameraPlayback(val protocol: String, val startupTimeoutMs: 
 }
 
 @Composable
-internal fun CameraEntityView(spec: CameraPipSpec, connectToHomeAssistant: suspend () -> HomeAssistantClient?) {
+internal fun CameraEntityView(
+    spec: CameraPipSpec,
+    connectToHomeAssistant: suspend (recovering: Boolean) -> HomeAssistantClient?,
+    onClose: () -> Unit
+) {
     var playback by remember(spec) { mutableStateOf<CameraPlayback?>(null) }
     var connecting by remember(spec) { mutableStateOf(true) }
     var useMjpeg by remember(spec) { mutableStateOf(false) }
+    val startupFinished = remember(spec) { CompletableDeferred<Unit>() }
 
     LaunchedEffect(spec) {
-        val client = connectToHomeAssistant()
+        if (spec.autoHideTimeout <= 0) return@LaunchedEffect
+        // Allow both players and the MJPEG fallback to start before counting viewing time.
+        val started = withTimeoutOrNull(50_000) { startupFinished.await() } != null
+        if (started) delay(spec.autoHideTimeout * 1000L)
+        onClose()
+    }
+
+    LaunchedEffect(spec) {
+        val client = connectToHomeAssistant(false)
         val formats = if (client == null) emptySet() else cameraFormats(client, spec.entityId)
 
-        suspend fun play(attempt: CameraPlayback) {
+        suspend fun play(attempt: CameraPlayback): Boolean {
             connecting = true
             playback = attempt
             try {
-                if (attempt.events.awaitFirstFrame(attempt.startupTimeoutMs)) {
+                val renderedFrame = attempt.events.awaitFirstFrame(attempt.startupTimeoutMs)
+                if (renderedFrame) {
                     connecting = false
+                    startupFinished.complete(Unit)
                     Log.d("CameraPiP", "First camera frame rendered via ${attempt.protocol}")
                     attempt.events.failed.await()
                 }
                 Log.d("CameraPiP", "${attempt.protocol} playback failed or timed out")
+                return renderedFrame
             } finally {
                 playback = null
             }
         }
 
-        if (client != null && "web_rtc" in formats) {
-            play(CameraPlayback.WebRtc(client, spec.entityId))
+        var streamClient = client
+        if ("web_rtc" in formats) {
+            while (streamClient != null) {
+                val played = play(CameraPlayback.WebRtc(streamClient, spec.entityId))
+                if (!played || streamClient.isConnected()) break
+                connecting = true
+                streamClient = connectToHomeAssistant(true)
+            }
         }
         connecting = true
-        if (client != null && "hls" in formats) {
-            val hlsClient = if (client.isConnected()) client else connectToHomeAssistant()
+        if ("hls" in formats) {
+            val hlsClient = streamClient?.let {
+                if (it.isConnected()) it else connectToHomeAssistant(false)
+            }
             val url = hlsClient?.let { cameraHlsUrl(it, spec.entityId) }
             if (url != null) play(CameraPlayback.Hls(url))
         }
+        if (spec.url.isBlank()) startupFinished.complete(Unit)
         useMjpeg = true
         connecting = false
     }
@@ -103,7 +129,11 @@ internal fun CameraEntityView(spec: CameraPipSpec, connectToHomeAssistant: suspe
             }
         }
         when {
-            useMjpeg && spec.url.isNotBlank() -> CameraMjpegView(spec.url, spec.authToken)
+            useMjpeg && spec.url.isNotBlank() -> CameraMjpegView(
+                spec.url,
+                spec.authToken,
+                onStartupFinished = { startupFinished.complete(Unit) }
+            )
             useMjpeg -> Text("Camera stream unavailable", color = Color.White)
             connecting -> CircularProgressIndicator(Modifier.size(32.dp), color = Color.White)
         }

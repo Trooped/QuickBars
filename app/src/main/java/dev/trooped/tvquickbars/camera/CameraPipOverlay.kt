@@ -58,11 +58,13 @@ import dev.trooped.tvquickbars.ha.HomeAssistantClient
  *             This includes the camera URL, authentication token, dimensions, title,
  *             and corner position for the title.
  * @param connectToHomeAssistant Provides the authenticated connection for camera entities.
+ * @param onClose Closes the overlay when the Home Assistant camera timer expires.
  */
 @Composable
 fun CameraPipOverlay(
     spec: CameraPipSpec,
-    connectToHomeAssistant: suspend () -> HomeAssistantClient?
+    connectToHomeAssistant: suspend (recovering: Boolean) -> HomeAssistantClient?,
+    onClose: () -> Unit
 ) {
     Box(
         modifier = Modifier
@@ -73,7 +75,7 @@ fun CameraPipOverlay(
             val isRtsp = remember(spec.url) { spec.url.startsWith("rtsp://", ignoreCase = true) }
 
             when {
-                spec.isHomeAssistantCamera -> CameraEntityView(spec, connectToHomeAssistant)
+                spec.isHomeAssistantCamera -> CameraEntityView(spec, connectToHomeAssistant, onClose)
                 isRtsp -> CameraRtspView(
                     url = spec.url,
                     modifier = Modifier.fillMaxSize(),
@@ -392,12 +394,14 @@ class SoftwarePreferredCodecSelector : MediaCodecSelector {
  * @param authToken An optional authorization token to be included in the request header.
  * @param modifier A [Modifier] to be applied to the layout of the Composable.
  *                 Defaults to [Modifier.fillMaxSize].
+ * @param onStartupFinished Called when the first frame or a startup error is shown.
  */
 @Composable
 fun CameraMjpegView(
     url: String,
     authToken: String?,
-    modifier: Modifier = Modifier.fillMaxSize()
+    modifier: Modifier = Modifier.fillMaxSize(),
+    onStartupFinished: () -> Unit = {}
 ) {
     val tag = "CameraMjpegView"
     val okHttp = remember {
@@ -469,6 +473,10 @@ fun CameraMjpegView(
         } finally {
             isLoading = false
         }
+    }
+
+    if (bitmap != null || !isLoading) {
+        LaunchedEffect(call) { onStartupFinished() }
     }
 
     Box(modifier = modifier, contentAlignment = Alignment.Center) {

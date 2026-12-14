@@ -88,14 +88,15 @@ private suspend fun playWebRtc(
             .createPeerConnectionFactory()
         val connection = checkNotNull(factory.createPeerConnection(config.getJSONObject("configuration").toRtcConfig(), observer))
         peer = connection
+        // Nest requires audio before video in the offer, even for muted playback.
+        connection.setAudioPlayout(false)
+        val receiveOnly = RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY)
+        checkNotNull(connection.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO, receiveOnly))
+        checkNotNull(connection.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO, receiveOnly))
         val channelLabel = config.optString("dataChannel")
         if (channelLabel.isNotEmpty() && !config.isNull("dataChannel")) {
-            dataChannel = connection.createDataChannel(channelLabel, DataChannel.Init())
+            dataChannel = checkNotNull(connection.createDataChannel(channelLabel, DataChannel.Init()))
         }
-        checkNotNull(connection.addTransceiver(
-            MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
-            RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY)
-        ))
         val offer = connection.createCameraOffer()
         connection.applyDescription(offer, local = true)
         exchangeCameraSignals(client, entityId, offer.description, connection, observer)
@@ -117,6 +118,7 @@ private class CameraTextureView(context: Context, private val events: CameraPlay
     fun start(eglContext: EglBase.Context) {
         isOpaque = false
         renderer.init(eglContext, EglBase.CONFIG_RGBA, GlRectDrawer())
+        renderer.addRenderListener { events.firstFrame.complete(Unit) }
         surfaceTextureListener = this
         surfaceTexture?.let { onSurfaceTextureAvailable(it, width, height) }
     }
@@ -145,9 +147,7 @@ private class CameraTextureView(context: Context, private val events: CameraPlay
         return false // The EGL thread releases the texture after detaching it.
     }
 
-    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
-        events.firstFrame.complete(Unit)
-    }
+    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
 }
 
 private var webRtcInitialized = false // Accessed from the main thread.

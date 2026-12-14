@@ -468,10 +468,7 @@ class QuickBarService : AccessibilityService(), HomeAssistantListener {
             windowManager = windowManager,
             runOnMain = ::runOnMain,
             showToast = ::showToast,
-            connectToHomeAssistant = {
-                disconnectJob?.cancel()
-                if (ensureClientIsConnected()) haClient else null
-            },
+            connectToHomeAssistant = ::connectHomeAssistantCamera,
             onHomeAssistantCameraClosed = ::scheduleDisconnect
         )
 
@@ -1203,6 +1200,26 @@ class QuickBarService : AccessibilityService(), HomeAssistantListener {
             waited += stepMs.toInt()
         }
         return false
+    }
+
+    private suspend fun connectHomeAssistantCamera(recovering: Boolean): HomeAssistantClient? {
+        disconnectJob?.cancel()
+        if (recovering && BackgroundHaConnectionManager.isRunning()) {
+            // The background manager replaces its client when it rotates or loses the socket.
+            // Allow time for its 30-second reconnect backoff and the next connection attempt.
+            val backgroundClient = withTimeoutOrNull(45_000) {
+                while (BackgroundHaConnectionManager.isRunning()) {
+                    val client = BackgroundHaConnectionManager.getClient()
+                    if (client?.isConnected() == true) return@withTimeoutOrNull client
+                    delay(250)
+                }
+                null
+            }
+            if (backgroundClient != null || BackgroundHaConnectionManager.isRunning()) {
+                return backgroundClient
+            }
+        }
+        return if (ensureClientIsConnected()) haClient else null
     }
 
     /**

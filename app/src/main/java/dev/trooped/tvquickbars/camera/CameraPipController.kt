@@ -47,7 +47,7 @@ class CameraPipController(
     private val windowManager: WindowManager,
     private val runOnMain: (block: () -> Unit) -> Unit,
     private val showToast: (String) -> Unit,
-    private val connectToHomeAssistant: suspend () -> HomeAssistantClient?,
+    private val connectToHomeAssistant: suspend (recovering: Boolean) -> HomeAssistantClient?,
     private val onHomeAssistantCameraClosed: () -> Unit
 ) {
 
@@ -275,7 +275,9 @@ class CameraPipController(
                             }
                             Box(Modifier.wrapContentSize(), contentAlignment = align) {
                                 Box(Modifier.padding(12.dp)) {
-                                    CameraPipOverlay(spec, connectToHomeAssistant)
+                                    CameraPipOverlay(spec, connectToHomeAssistant) {
+                                        if (cameraPipOverlay === v) hide()
+                                    }
                                 }
                             }
                         }
@@ -329,9 +331,9 @@ class CameraPipController(
             return@runOnMain
         }
 
-        // Optional auto-hide
+        // Home Assistant cameras start their viewing timer after playback starts.
         val timeout = spec.autoHideTimeout
-        if (timeout > 0) {
+        if (!spec.isHomeAssistantCamera && timeout > 0) {
             if (cameraHideHandler == null) cameraHideHandler = Handler(Looper.getMainLooper())
             cameraHideHandler?.postDelayed(cameraHideRunnable, timeout * 1000L)
         }
