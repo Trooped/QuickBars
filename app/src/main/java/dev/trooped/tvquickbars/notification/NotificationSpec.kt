@@ -51,7 +51,7 @@ private fun normalizeColorToHex(any: Any?): String? = when (any) {
 }
 
 private fun iconifyUrlFor(mdi: String?): String? =
-    mdi?.trim()?.takeIf { it.isNotEmpty() }?.let { "https://api.iconify.design/${it.replace(":", "%3A")}.svg" }
+    mdi?.trim()?.takeIf { it.isNotEmpty() }?.let { "https://api.iconify.design/${it.replace(':', '/')}.svg" }
 
 fun JSONObject.toNotificationSpec(cid: String?): NotificationSpec {
     val title        = stringOrNull("title")
