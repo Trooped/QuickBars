@@ -25,7 +25,9 @@ fun InputNumberEntityCard(
         isHorizontal = isHorizontal,
         isEntityInitialized = isEntityInitialized,
         onSetValue = { value ->
-            haClient?.callService("input_number", "set_value", entity.id, JSONObject().put("value", value))
+            haClient?.callServiceAwaitingResult(
+                "input_number", "set_value", entity.id, JSONObject().put("value", value)
+            ) == true
         }
     )
 }

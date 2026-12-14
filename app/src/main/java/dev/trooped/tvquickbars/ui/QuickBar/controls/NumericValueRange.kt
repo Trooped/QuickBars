@@ -15,10 +15,25 @@ internal class NumericValueRange private constructor(
 
     fun next(value: BigDecimal): BigDecimal? = move(value, 1, RoundingMode.FLOOR)
 
+    fun snapToStep(value: BigDecimal): BigDecimal {
+        if (value.compareTo(max) == 0) return value
+        val index = (value - min).divide(step, 0, RoundingMode.HALF_UP)
+        val nearest = min + index * step
+        // Home Assistant reports binary floats. Allow a few ULPs without swallowing real steps.
+        val tolerance = (Math.ulp(value.toDouble()).toBigDecimal() * 4.toBigDecimal())
+            .coerceAtMost(step.movePointLeft(6))
+        return if (nearest in min..max && (value - nearest).abs() <= tolerance) {
+            nearest.stripTrailingZeros()
+        } else {
+            value
+        }
+    }
+
     private fun move(value: BigDecimal, direction: Int, rounding: RoundingMode): BigDecimal? {
-        val index = (value - min).divide(step, 0, rounding)
+        val current = snapToStep(value)
+        val index = (current - min).divide(step, 0, rounding)
         val candidate = (min + (index + direction.toBigDecimal()) * step).coerceIn(min, max)
-        return candidate.takeIf { it.compareTo(value) == direction }
+        return candidate.takeIf { it.compareTo(current) == direction }
     }
 
     companion object {

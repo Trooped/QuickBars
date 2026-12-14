@@ -1,5 +1,6 @@
 package dev.trooped.tvquickbars.ui.QuickBar.controls
 
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
@@ -41,11 +42,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -60,14 +63,23 @@ import dev.trooped.tvquickbars.ha.HomeAssistantClient
 import dev.trooped.tvquickbars.persistence.SavedEntitiesManager
 import dev.trooped.tvquickbars.ui.AnimatedIconButton
 import dev.trooped.tvquickbars.ui.EntityIconMapper
-import dev.trooped.tvquickbars.ui.QuickBar.entities.cards.light.rememberDebouncedAction
 import dev.trooped.tvquickbars.utils.EntityActionExecutor
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import java.math.BigDecimal
 import java.text.DecimalFormatSymbols
 
 private const val ExpandDurationMillis = 300
+private const val EditDebounceMillis = 180L
+private const val StateConfirmationTimeoutMillis = 2_500L
 
+private class NumericEdit(val value: BigDecimal)
+
+@OptIn(FlowPreview::class)
 @Composable
 internal fun NumericValueCard(
     entity: EntityItem,
@@ -76,7 +88,7 @@ internal fun NumericValueCard(
     modifier: Modifier,
     isHorizontal: Boolean,
     isEntityInitialized: Boolean,
-    onSetValue: (Double) -> Unit
+    onSetValue: suspend (Double) -> Boolean
 ) {
     val attributes = entity.attributes
     val range = remember(attributes) {
@@ -85,10 +97,14 @@ internal fun NumericValueCard(
         }
     }
     val unit = attributes?.optString("unit_of_measurement").orEmpty().trim().takeUnless { it == "null" }.orEmpty()
-    val currentValue = remember(entity.state) { entity.state.toEntityDecimal() }
+    val currentValue = remember(entity.state, range) {
+        entity.state.toEntityDecimal()?.let { range?.snapToStep(it) ?: it }
+    }
     val connection = haClient?.connectionState?.collectAsState()?.value
     val canEdit = connection is ConnectionState.Connected && entity.isAvailable && currentValue != null && range != null
 
+    var pendingEdit by remember(entity.id, haClient) { mutableStateOf<NumericEdit?>(null) }
+    val localValue = pendingEdit?.value ?: currentValue
     var expanded by remember(entity.id) { mutableStateOf(false) }
     var restoreFocus by remember(entity.id) { mutableStateOf(false) }
     val cardFocus = remember { FocusRequester() }
@@ -99,15 +115,42 @@ internal fun NumericValueCard(
     val backgroundColor = colorResource(R.color.md_theme_surfaceVariant)
     val contentColor = colorResource(R.color.md_theme_onSurface)
     val decimalSeparator = DecimalFormatSymbols.getInstance().decimalSeparator
+    val context = LocalContext.current
 
     fun display(value: BigDecimal) = value.toPlainString().replace('.', decimalSeparator)
 
-    val sendValue by rememberUpdatedState<(BigDecimal?) -> Unit> { value ->
-        if (canEdit && value != null && range?.accepts(value) == true && haClient?.isConnected() == true) {
-            onSetValue(value.toDouble())
+    val reportedValue by rememberUpdatedState(currentValue)
+    val sendValue by rememberUpdatedState<suspend (BigDecimal) -> Boolean> { value ->
+        canEdit && range?.accepts(value) == true && onSetValue(value.toDouble())
+    }
+    LaunchedEffect(entity.id, haClient) {
+        // Serialize writes so an older request cannot overtake the latest edit.
+        snapshotFlow { pendingEdit }.debounce(EditDebounceMillis).filterNotNull().collect { edit ->
+            if (pendingEdit !== edit) return@collect
+            val accepted = sendValue(edit.value)
+            if (accepted) {
+                // Keep using the requested value while waiting for the separate state event.
+                withTimeoutOrNull(StateConfirmationTimeoutMillis) {
+                    snapshotFlow {
+                        pendingEdit !== edit || reportedValue?.compareTo(edit.value) == 0
+                    }.first { it }
+                }
+            }
+            if (pendingEdit === edit) {
+                pendingEdit = null
+                if (!accepted) {
+                    Toast.makeText(context, R.string.numeric_value_update_failed, Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
-    val (localValue, updateValue) = rememberDebouncedAction(currentValue, onSend = { sendValue(it) })
+
+    fun stepValue(increase: Boolean) {
+        if (!expanded || !canEdit || range == null) return
+        val value = pendingEdit?.value ?: currentValue ?: return
+        val next = if (increase) range.next(value) else range.previous(value)
+        if (next != null) pendingEdit = NumericEdit(next)
+    }
 
     LaunchedEffect(expanded) {
         if (expanded) {
@@ -185,7 +228,7 @@ internal fun NumericValueCard(
                 AnimatedIconButton(
                     icon = Icons.Default.Remove,
                     contentDescription = stringResource(R.string.numeric_value_decrease),
-                    onClick = { if (canEdit && decrease != null) updateValue(decrease) },
+                    onClick = { stepValue(increase = false) },
                     contentColor = contentColor,
                     backgroundColor = backgroundColor,
                     size = buttonSize,
@@ -194,7 +237,7 @@ internal fun NumericValueCard(
                 AnimatedIconButton(
                     icon = Icons.Default.Add,
                     contentDescription = stringResource(R.string.numeric_value_increase),
-                    onClick = { if (canEdit && increase != null) updateValue(increase) },
+                    onClick = { stepValue(increase = true) },
                     contentColor = contentColor,
                     backgroundColor = backgroundColor,
                     size = buttonSize,

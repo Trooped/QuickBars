@@ -16,6 +16,7 @@ import dev.trooped.tvquickbars.ha.ws.handlers.QuickBarsOpenHandler
 import dev.trooped.tvquickbars.ha.ws.handlers.StateChangedHandler
 import dev.trooped.tvquickbars.persistence.SavedEntitiesManager
 import dev.trooped.tvquickbars.utils.DemoModeManager
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -30,6 +31,8 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
 import org.json.JSONArray
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Represents the result of validating Home Assistant credentials.
@@ -73,7 +76,8 @@ class HomeAssistantClient(
 )  {
     private val client = OkHttpClient()
     private var webSocket: WebSocket? = null
-    private var nextCommandId = 2
+    private val nextCommandId = AtomicInteger(2)
+    private val pendingServiceResults = ConcurrentHashMap<Int, CompletableDeferred<Boolean>>()
     private val _connectionState = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
 
     val  connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
@@ -108,7 +112,7 @@ class HomeAssistantClient(
         override fun send(obj: JSONObject): Boolean =
             webSocket?.send(obj.toString()) ?: false
 
-        override fun nextId(): Int = nextCommandId++
+        override fun nextId(): Int = nextCommandId.getAndIncrement()
 
         override fun updateConnectionState(state: ConnectionState) { _connectionState.value = state }
 
@@ -211,7 +215,7 @@ class HomeAssistantClient(
     fun fireEvent(eventType: String, data: JSONObject): Boolean {
         if (_connectionState.value !is ConnectionState.Connected) return false
         val msg = JSONObject().apply {
-            put("id", nextCommandId++)
+            put("id", nextCommandId.getAndIncrement())
             put("type", "fire_event")
             put("event_type", eventType)
             put("event_data", data)
@@ -430,13 +434,44 @@ class HomeAssistantClient(
             return
         }
 
+        sendServiceCall(nextCommandId.getAndIncrement(), domain, service, entityId, data)
+    }
+
+    /** Waits for Home Assistant to accept the service call. A state update arrives separately. */
+    internal suspend fun callServiceAwaitingResult(
+        domain: String,
+        service: String,
+        entityId: String,
+        data: JSONObject
+    ): Boolean {
+        if (isInDemoMode) {
+            callService(domain, service, entityId, data)
+            return true
+        }
+
+        val commandId = nextCommandId.getAndIncrement()
+        val result = CompletableDeferred<Boolean>()
+        pendingServiceResults[commandId] = result
+        return try {
+            sendServiceCall(commandId, domain, service, entityId, data) &&
+                withTimeoutOrNull(5_000L) { result.await() } == true
+        } finally {
+            pendingServiceResults.remove(commandId)
+        }
+    }
+
+    private fun sendServiceCall(
+        commandId: Int,
+        domain: String,
+        service: String,
+        entityId: String,
+        data: JSONObject?
+    ): Boolean {
         // Do not send if not Connected yet — this was causing success=false when BG WS was still authing
         if (_connectionState.value !is ConnectionState.Connected) {
             Log.w(TAG, "callService($domain.$service $entityId) ignored: not Connected")
-            return
+            return false
         }
-
-        val commandId = nextCommandId++
 
         val serviceData = JSONObject().apply {
             // Always include entity_id in service_data for maximum compatibility
@@ -463,6 +498,7 @@ class HomeAssistantClient(
         if (!sent) {
             Log.w(TAG, "callService send returned false for id=$commandId")
         }
+        return sent
     }
 
     /**
@@ -482,7 +518,7 @@ class HomeAssistantClient(
         }
 
         try {
-            val pingId = nextCommandId++
+            val pingId = nextCommandId.getAndIncrement()
             val pingMessage = JSONObject().apply {
                 put("id", pingId)
                 put("type", "ping")
@@ -542,6 +578,7 @@ class HomeAssistantClient(
                 "result" -> {
                     val id = message.getInt("id")
                     val success = message.getBoolean("success")
+                    pendingServiceResults.remove(id)?.complete(success)
                     if (!success) {
                         val err = message.optJSONObject("error")
                         Log.w(TAG, "msg result id=$id success=false error=${err?.toString()}")
@@ -628,7 +665,7 @@ class HomeAssistantClient(
      */
     private fun subscribeToEvents(webSocket: WebSocket) {
         val eventSubscriptionMessage = JSONObject().apply {
-            put("id", nextCommandId++)
+            put("id", nextCommandId.getAndIncrement())
             put("type", "subscribe_events")
             put("event_type", "state_changed")
         }
@@ -636,21 +673,21 @@ class HomeAssistantClient(
 
         // Subscribe to both naming conventions to be safe
         val quickbarEventSubscriptionMessage = JSONObject().apply {
-            put("id", nextCommandId++)
+            put("id", nextCommandId.getAndIncrement())
             put("type", "subscribe_events")
             put("event_type", "quickbars.open") // Original format
         }
         webSocket.send(quickbarEventSubscriptionMessage.toString())
 
         val cfgReq = JSONObject().apply {
-            put("id", nextCommandId++)
+            put("id", nextCommandId.getAndIncrement())
             put("type", "subscribe_events")
             put("event_type", EVENT_REQ)
         }
         webSocket.send(cfgReq.toString())
 
         val quickbarsNotifySub = JSONObject().apply {
-            put("id", nextCommandId++)
+            put("id", nextCommandId.getAndIncrement())
             put("type", "subscribe_events")
             put("event_type", "quickbars.notify")
         }
