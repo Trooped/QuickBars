@@ -30,7 +30,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.ripple
@@ -52,8 +51,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.trooped.tvquickbars.R
 import dev.trooped.tvquickbars.data.EntityAction
 import dev.trooped.tvquickbars.data.EntityItem
@@ -198,18 +200,22 @@ internal fun NumericValueCard(
         val summary: @Composable (Modifier) -> Unit = { summaryModifier ->
             Column(
                 modifier = summaryModifier.padding(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Icon(painterResource(EntityIconMapper.getDisplayIconForEntity(entity)), null, Modifier.size(24.dp))
+                Icon(painterResource(EntityIconMapper.getDisplayIconForEntity(entity)), null, Modifier.size(28.dp))
                 Text(
                     text = entity.customName.ifBlank { entity.friendlyName.ifBlank { entity.id } },
-                    style = MaterialTheme.typography.labelLarge,
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(vertical = 2.dp)
                 )
                 Text(
                     text = valueText(localValue),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
